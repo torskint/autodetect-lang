@@ -1,12 +1,16 @@
 {
     "name": "torskint/autodetect-lang",
+    "description": "Détecte la langue préférée d'un visiteur via l'en-tête Accept-Language et la géolocalisation de son adresse IP (GeoLite2).",
+    "type": "library",
+    "keywords": [
+        "language",
+        "locale",
+        "accept-language",
+        "geoip",
+        "i18n",
+        "detection"
+    ],
     "license": "MIT",
-    "autoload": {
-        "psr-4": {
-            "Torskint\\AutodetectLang\\Dependencies\\": "src/dependencies/",
-            "Torskint\\AutodetectLang\\": "src/"
-        }
-    },
     "authors": [
         {
             "name": "Aristo Dakayao",
@@ -14,6 +18,30 @@
         }
     ],
     "require": {
-        "geoip2/geoip2": "~2.0"
+        "php": ">=7.4",
+        "geoip2/geoip2": "^2.10"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.6"
+    },
+    "suggest": {
+        "ext-maxminddb": "Accélère fortement les recherches GeoIP"
+    },
+    "autoload": {
+        "psr-4": {
+            "Torskint\\AutodetectLang\\Dependencies\\": "src/dependencies/",
+            "Torskint\\AutodetectLang\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Torskint\\AutodetectLang\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true
     }
 }
