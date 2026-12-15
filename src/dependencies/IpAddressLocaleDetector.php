@@ -3,6 +3,7 @@
 namespace Torskint\AutodetectLang\Dependencies;
 
 use GeoIp2\Database\Reader;
+use Torskint\AutodetectLang\Config;
 
 /**
  * Déduit les langues probables du visiteur à partir du pays de son adresse IP
@@ -10,8 +11,9 @@ use GeoIp2\Database\Reader;
  *
  * Par défaut, seule REMOTE_ADDR est utilisée : les en-têtes X-Forwarded-For,
  * Client-IP... sont envoyés par le client et donc falsifiables. Derrière un
- * reverse proxy ou un load balancer, déclarer ses adresses avec
- * setTrustedProxies() pour que X-Forwarded-For soit pris en compte.
+ * reverse proxy ou un load balancer, activer le mode proxy (voir Config) :
+ * Detector::configure(['behind_proxy' => true]) ou la variable
+ * d'environnement AUTODETECT_LANG_BEHIND_PROXY=true.
  */
 class IpAddressLocaleDetector
 {
@@ -24,17 +26,14 @@ class IpAddressLocaleDetector
 	/** Nombre maximal d'IP gardées en cache (utile pour les workers longue durée). */
 	const CACHE_SIZE = 256;
 
-	/** @var string */
-	private static $databasePath = self::MAX_MIND_DB_FILEPATH;
+	/** @var string|null chemin de la base actuellement ouverte */
+	private static $openedPath;
 
 	/** @var Reader|null */
 	private static $maxMindDbReader;
 
 	/** @var bool vrai si l'ouverture de la base a échoué (on ne réessaie pas à chaque appel) */
 	private static $readerFailed = false;
-
-	/** @var string[] adresses ou plages CIDR des proxys de confiance */
-	private static $trustedProxies = [];
 
 	/** @var array<string, string|null> IP -> code pays */
 	private static $cache = [];
@@ -76,6 +75,7 @@ class IpAddressLocaleDetector
 			return null;
 		}
 
+		self::syncDatabasePath();
 		if (array_key_exists($ip, self::$cache)) {
 			return self::$cache[$ip];
 		}
@@ -100,27 +100,35 @@ class IpAddressLocaleDetector
 			return null;
 		}
 
-		if (empty(self::$trustedProxies) || !self::isTrustedProxy($remote)) {
+		if (!Config::behindProxy()) {
 			return $remote;
 		}
 
-		$forwarded = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
-		if (!is_string($forwarded) || $forwarded === '') {
+		$trusted = Config::trustedProxies();
+		$trustAll = in_array(Config::TRUST_ALL, $trusted, true);
+		if (!$trustAll && !self::isTrustedProxy($remote, $trusted)) {
+			// Requête arrivée sans passer par un proxy connu : son en-tête
+			// peut avoir été écrit par le client.
+			return $remote;
+		}
+
+		$header = $_SERVER[Config::proxyServerKey()] ?? '';
+		if (!is_string($header) || trim($header) === '') {
 			return $remote;
 		}
 
 		// Chaque proxy ajoute l'IP qu'il voit à droite de la liste : on la remonte
 		// de droite à gauche et on garde la première IP qui n'est pas un proxy
 		// de confiance. Tout ce qui est plus à gauche peut avoir été inventé.
-		$chain = array_reverse(explode(',', $forwarded));
+		// Avec '*', seul le pair direct est de confiance : on prend la dernière IP.
 		$candidate = $remote;
-		foreach ($chain as $entry) {
+		foreach (array_reverse(self::parseProxyHeader($header)) as $entry) {
 			$ip = self::cleanIp($entry);
 			if ($ip === null) {
 				break;
 			}
 			$candidate = $ip;
-			if (!self::isTrustedProxy($ip)) {
+			if ($trustAll || !self::isTrustedProxy($ip, $trusted)) {
 				break;
 			}
 		}
@@ -129,27 +137,60 @@ class IpAddressLocaleDetector
 	}
 
 	/**
-	 * Déclare les proxys dont on accepte l'en-tête X-Forwarded-For.
-	 * Accepte des IP ou des plages CIDR, IPv4 et IPv6 :
-	 * ['10.0.0.0/8', '172.16.0.0/12', '2001:db8::/32', '203.0.113.7'].
+	 * Entrées d'un en-tête de proxy : X-Forwarded-For ('a, b'), en-têtes à une
+	 * seule IP (CF-Connecting-IP, X-Real-IP) ou Forwarded de la RFC 7239
+	 * ('for=192.0.2.60;proto=https, for="[2001:db8::1]:4711"').
+	 *
+	 * @return string[]
+	 */
+	private static function parseProxyHeader(string $header): array
+	{
+		$entries = array_slice(explode(',', $header), -20);
+
+		if (strcasecmp(Config::proxyHeader(), 'Forwarded') !== 0) {
+			return $entries;
+		}
+
+		$result = [];
+		foreach ($entries as $entry) {
+			$for = '';
+			foreach (explode(';', $entry) as $pair) {
+				$kv = explode('=', $pair, 2);
+				if (count($kv) === 2 && strtolower(trim($kv[0])) === 'for') {
+					$for = trim(trim($kv[1]), '"');
+				}
+			}
+			$result[] = $for;
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Raccourci : active le mode proxy avec ces proxys de confiance (IP, CIDR
+	 * ou presets 'private', 'cloudflare', '*'). Une liste vide le désactive.
+	 * Équivaut à Detector::configure(['behind_proxy' => ..., 'trusted_proxies' => ...]).
 	 *
 	 * @param string[] $proxies
 	 */
 	public static function setTrustedProxies(array $proxies): void
 	{
-		self::$trustedProxies = array_values(array_filter(array_map('trim', $proxies)));
+		$proxies = array_values(array_filter(array_map('trim', $proxies), 'strlen'));
+		$options = ['behind_proxy' => !empty($proxies)];
+		if (!empty($proxies)) {
+			$options['trusted_proxies'] = $proxies;
+		}
+		Config::set($options);
 	}
 
 	/**
-	 * Utilise une autre base GeoLite2/GeoIP2 Country ou City (par exemple
-	 * celle tenue à jour par geoipupdate).
+	 * Raccourci pour Detector::configure(['database_path' => $path]) : utilise
+	 * une autre base GeoLite2/GeoIP2 Country ou City (par exemple celle tenue
+	 * à jour par geoipupdate).
 	 */
 	public static function setDatabasePath(string $path): void
 	{
-		self::$databasePath = $path;
-		self::$maxMindDbReader = null;
-		self::$readerFailed = false;
-		self::$cache = [];
+		Config::set(['database_path' => $path]);
 	}
 
 	/**
@@ -166,10 +207,10 @@ class IpAddressLocaleDetector
 	 */
 	public static function reset(): void
 	{
-		self::$databasePath = self::MAX_MIND_DB_FILEPATH;
+		Config::reset();
+		self::$openedPath = null;
 		self::$maxMindDbReader = null;
 		self::$readerFailed = false;
-		self::$trustedProxies = [];
 		self::$cache = [];
 		self::$lastError = null;
 	}
@@ -197,11 +238,29 @@ class IpAddressLocaleDetector
 		return $code ?: null;
 	}
 
+	/**
+	 * Si la configuration désigne une autre base, ferme l'ancienne et vide le cache.
+	 */
+	private static function syncDatabasePath(): string
+	{
+		$path = Config::databasePath() ?? self::MAX_MIND_DB_FILEPATH;
+		if ($path !== self::$openedPath) {
+			self::$openedPath = $path;
+			self::$maxMindDbReader = null;
+			self::$readerFailed = false;
+			self::$cache = [];
+		}
+
+		return $path;
+	}
+
 	private static function getMaxMindDbReader(): ?Reader
 	{
+		$path = self::syncDatabasePath();
+
 		if (self::$maxMindDbReader === null && !self::$readerFailed) {
 			try {
-				self::$maxMindDbReader = new Reader(self::$databasePath);
+				self::$maxMindDbReader = new Reader($path);
 			} catch (\Exception $e) {
 				self::$readerFailed = true;
 				self::$lastError = $e->getMessage();
@@ -242,9 +301,12 @@ class IpAddressLocaleDetector
 		) !== false;
 	}
 
-	private static function isTrustedProxy(string $ip): bool
+	/**
+	 * @param string[] $trusted
+	 */
+	private static function isTrustedProxy(string $ip, array $trusted): bool
 	{
-		foreach (self::$trustedProxies as $proxy) {
+		foreach ($trusted as $proxy) {
 			if (self::ipInRange($ip, $proxy)) {
 				return true;
 			}

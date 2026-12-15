@@ -15,6 +15,34 @@ use Torskint\AutodetectLang\Dependencies\HttpAcceptLanguageHeaderLocaleDetector;
 class Detector
 {
 	/**
+	 * Configure le package (à appeler une fois au démarrage de l'application).
+	 *
+	 *   Detector::configure([
+	 *       // Le site est-il derrière un reverse proxy / load balancer / CDN ?
+	 *       'behind_proxy'    => true,
+	 *       // Qui est le proxy : 'private' (réseau interne, défaut), 'cloudflare',
+	 *       // '*' (n'importe quel pair direct), ou des IP / plages CIDR.
+	 *       'trusted_proxies' => ['private'],
+	 *       // En-tête portant l'IP du visiteur : 'X-Forwarded-For' (défaut),
+	 *       // 'X-Real-IP', 'CF-Connecting-IP', 'Forwarded'...
+	 *       'proxy_header'    => 'X-Forwarded-For',
+	 *       // Base GeoLite2/GeoIP2 à jour (null = base fournie).
+	 *       'database_path'   => null,
+	 *   ]);
+	 *
+	 * Les mêmes réglages peuvent venir des variables d'environnement
+	 * AUTODETECT_LANG_BEHIND_PROXY, AUTODETECT_LANG_TRUSTED_PROXIES,
+	 * AUTODETECT_LANG_PROXY_HEADER et AUTODETECT_LANG_DATABASE_PATH.
+	 *
+	 * @param array<string, mixed> $options
+	 * @throws \InvalidArgumentException option inconnue ou invalide
+	 */
+	public static function configure(array $options): void
+	{
+		Config::set($options);
+	}
+
+	/**
 	 * Codes de langue ISO 639 du visiteur, du plus probable au moins probable,
 	 * sans doublons. Ex. ['fr', 'en', 'nl', 'de'].
 	 *

@@ -2,6 +2,7 @@
 
 namespace Torskint\AutodetectLang\Tests;
 
+use Torskint\AutodetectLang\Config;
 use Torskint\AutodetectLang\Dependencies\IpAddressLocaleDetector;
 
 /**
@@ -25,13 +26,30 @@ abstract class TestCase extends \PHPUnit\Framework\TestCase
 				unset($_SERVER[$key]);
 			}
 		}
+		$this->clearEnv();
 		IpAddressLocaleDetector::reset();
 	}
 
 	protected function tearDown(): void
 	{
 		$_SERVER = $this->serverBackup;
+		$this->clearEnv();
 		IpAddressLocaleDetector::reset();
+	}
+
+	protected function env(string $name, string $value): void
+	{
+		putenv($name . '=' . $value);
+		Config::reset();
+	}
+
+	private function clearEnv(): void
+	{
+		foreach (array_keys(Config::DEFAULTS) as $key) {
+			$name = Config::ENV_PREFIX . strtoupper($key);
+			putenv($name);
+			unset($_ENV[$name], $_SERVER[$name]);
+		}
 	}
 
 	/**

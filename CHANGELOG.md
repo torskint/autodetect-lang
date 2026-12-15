@@ -6,12 +6,17 @@
 - `Detector::detect()` **fusionne** désormais les langues du navigateur puis
   celles de l'IP, comme l'annonçait le README. `detect(false)` rétablit
   l'ancien repli.
-- La détection par IP n'utilise que `REMOTE_ADDR` par défaut : `X-Forwarded-For`
-  et `Client-IP` ne sont lus que derrière un proxy déclaré avec
-  `IpAddressLocaleDetector::setTrustedProxies()`.
+- La détection par IP n'utilise que `REMOTE_ADDR` par défaut. Derrière un
+  proxy, activer le mode proxy : `Detector::configure(['behind_proxy' => true])`
+  ou `AUTODETECT_LANG_BEHIND_PROXY=true`.
 - PHP 7.4 minimum.
 
 ### Ajouté
+- Configuration centralisée (`Detector::configure()`, classe `Config`) et par
+  variables d'environnement `AUTODETECT_LANG_*` : `behind_proxy`,
+  `trusted_proxies` (presets `private`, `cloudflare`, `*`, IP/CIDR),
+  `proxy_header` (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`,
+  `Forwarded` RFC 7239…), `database_path`.
 - `Detector::negotiate(array $supported, ?string $default = null)` : choisit la
   langue du site la plus adaptée au visiteur.
 - `Detector::detectLocales()`, `Detector::match()`.
